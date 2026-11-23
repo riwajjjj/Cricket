@@ -43,6 +43,12 @@ export function bgt2425Template() {
         ['Test', [['2024-11-22', 'Perth Stadium, Perth'], ['2024-12-06', 'Adelaide Oval, Adelaide'], ['2024-12-14', 'The Gabba, Brisbane'], ['2024-12-26', 'Melbourne Cricket Ground, Melbourne'], ['2025-01-03', 'Sydney Cricket Ground, Sydney']]],
     ]);
 }
+// The Ashes 2005: England v Australia, five Tests in England, 21 July to 12 September 2005 (England won 2-1).
+export function ashes2005Template() {
+    return build('The Ashes 2005', 'England', 'Australia', [
+        ['Test', [['2005-07-21', "Lord's, London"], ['2005-08-04', 'Edgbaston, Birmingham'], ['2005-08-11', 'Old Trafford, Manchester'], ['2005-08-25', 'Trent Bridge, Nottingham'], ['2005-09-08', 'The Oval, London']]],
+    ]);
+}
 export function blankTour(name, home, away) { return { id: uid(), created: Date.now(), kind: 'tour', name, teams: [home, away], legs: [], fixtures: [] }; }
 
 /* ---------- Results ----------
