@@ -610,7 +610,7 @@ const say = (kind, text, o = '') => {
 function commentBall({i, ev, bw, st, cm, total, r, batRuns, stand, strikerBefore, nonBefore, noneLeft}) {
     const where = ev.ww && batRuns > 0 && isFinite(ev.ww.x) && isFinite(ev.ww.y) ? ` to ${shotPhrase(ev.ww, lefty(st.name))}` : '';
     const big = n => (n === 4 ? 'FOUR' : n === 6 ? 'SIX' : plural(n, 'run'));
-    let kind = 'ball', text = '';
+    let kind = 'ball', text = '', who = {name: st.name, r: st.runs, b: st.balls, out: false};
     switch (ev.type) {
         case 'run':
             if (ev.ot) text = `${plural(r, 'run')}, overthrows included${where}`;
@@ -639,6 +639,7 @@ function commentBall({i, ev, bw, st, cm, total, r, batRuns, stand, strikerBefore
         case 'wkt': {
             kind = 'wkt';
             const ob = i.batters[ev.how === 'run out' && ev.outWho === 'non' ? nonBefore : strikerBefore];
+            who = {name: ob.name, r: ob.runs, b: ob.balls, out: true};
             text = `OUT! ${ob.name} ${ob.how}, ${ob.runs} (${ob.balls})${ev.ball === 'wd' ? ', off a wide' : ev.ball === 'nb' ? ', off a no-ball' : ''}${ev.how === 'run out' && r ? `, after ${plural(r, 'run')}` : ''}`;
             break;
         }
@@ -646,6 +647,11 @@ function commentBall({i, ev, bw, st, cm, total, r, batRuns, stand, strikerBefore
             return;
     }
     say(kind, `${bw.name} to ${st.name}, ${text}`, cm.ballNo);
+    if (commSink && commSink.length) {
+        const last = commSink[commSink.length - 1];
+        last.who = who;
+        last.li = curLi;
+    }
     const x = [...BAT_MARKS].reverse().find(m => cm.runsBefore < m && st.runs >= m);
     if (x) say('ms', `${cap1(markName(x))} for ${st.name}: ${st.runs} off ${plural(st.balls, 'ball')}`);
     if (cm.wkBefore < 10 && bw.wkts >= 10) say('ms', `All ten for ${bw.name}: ${bw.wkts}/${bw.runs}`);
@@ -1029,10 +1035,11 @@ function openEditBall(li) {
         });
         return;
     }
+    const bi = ballInfo(live, li);
     let mode = 'replace';
     const keys = [['run', 0, '•'], ['run', 1, '1'], ['run', 2, '2'], ['run', 3, '3'], ['run', 4, '4'], ['run', 6, '6'], ['wkt', '', 'W'], ['wd', '', 'WD'], ['nb', '', 'NB'], ['b', '', 'BYE'], ['lb', '', 'LB'], ['more', '', 'MORE']];
     const body = openModal('Fix a ball', `
-    <p style="margin:0 0 14px;color:var(--fg-2)"><span class="bdot ${esc(cls)}" style="margin-right:8px">${esc(label)}</span>${esc(where)}</p>
+    <p style="margin:0 0 14px;color:var(--fg-2)"><span class="bdot ${esc(cls)}" style="margin-right:8px">${esc(label)}</span>${esc(where)}${bi ? `<br><span style="display:inline-block;margin-top:6px"><b>${esc(bi.text)}</b>${bi.who.out ? '' : ` · ${esc(bi.who.name)} is ${bi.who.r}* (${bi.who.b}) after this ball`}</span>` : ''}</p>
     <div class="modal-block"><div class="seg" id="eb-mode"><button type="button" data-mode="replace" aria-pressed="true">Change this ball</button><button type="button" data-mode="insert" aria-pressed="false">Add a missed ball before it</button></div></div>
     <div class="modal-block"><p class="modal-sub" id="eb-sub">It should have been</p>
       <div class="pad edit-pad">${keys.map(([a, r, l]) => `<button type="button" data-k="${a}" data-r="${r}" class="${a === 'wkt' ? 'kw' : ['wd', 'nb', 'b', 'lb', 'more'].includes(a) ? 'kx' : r === 4 ? 'k4' : r === 6 ? 'k6' : ''}">${l}</button>`).join('')}</div>
@@ -3196,9 +3203,33 @@ export function doneHTML() {
 }
 
 // A ball in an over. In the live match it's a button that opens the edit dialog.
+// What each ball was, who faced it and that batter's total afterwards, from the commentary (keyed by log index).
+function ballInfo(m, li) {
+    const list = m && commentaryOf(m);
+    if (!list) return null;
+    let map = ballInfoCache.get(list);
+    if (!map || map.n !== list.length) {
+        map = {n: list.length, by: new Map()};
+        list.forEach(e => {
+            if (e.who && Number.isInteger(e.li)) map.by.set(e.li, e);
+        });
+        ballInfoCache.set(list, map);
+    }
+    const e = map.by.get(li);
+    if (!e) return null;
+    const w = e.who;
+    return {text: e.text, who: w, line: w.out ? e.text : `${w.name} ${w.r}${w.out ? '' : '*'} (${w.b})`};
+}
+
+const ballInfoCache = new WeakMap();
+
 function chip(b, isNew, small, m = live) {
     const cls = `bdot ${b.c}${small ? ' sm' : ''}${isNew ? ' new' : ''}`;
-    if (m === live && canEdit() && Number.isInteger(b.li) && b.li >= 0) return `<button type="button" class="${cls} editable" data-act="edit-ball" data-li="${b.li}" aria-label="Edit ball: ${esc(b.l)}">${esc(b.l)}</button>`;
+    if (m === live && canEdit() && Number.isInteger(b.li) && b.li >= 0) {
+        const bi = ballInfo(m, b.li),
+            tip = bi ? `${bi.who.name}${bi.who.out ? ' (out)' : ''}: ${bi.who.r} (${bi.who.b})` : '';
+        return `<button type="button" class="${cls} editable" data-act="edit-ball" data-li="${b.li}"${tip ? ` title="${esc(tip)}"` : ''} aria-label="Edit ball: ${esc(b.l)}${tip ? `. ${esc(tip)}` : ''}">${esc(b.l)}</button>`;
+    }
     return `<span class="${cls}">${esc(b.l)}</span>`;
 }
 
