@@ -1235,7 +1235,7 @@ export function testCardHTML() {
     </ul>
     ${decl}
     <div class="modal-actions" style="justify-content:flex-start;margin-top:12px">${c.s < 2 ? `${btn('', sessEnd(live, c.s))}${btn('1', 'Stumps now', true)}` : btn('1', c.day >= days ? 'Stumps: end of the match' : 'Stumps')}</div>
-    <p class="hint" style="margin-top:8px">${c.day >= days && c.s === 2 ? 'Stumps on the last day ends the match as a draw.' : c.s < 2 ? `Press ${sessEnd(live, c.s)} at the break. “Stumps now” ends the day early (bad light, rain), and the rest of today's overs are lost.` : 'Press Stumps at the close of play.'} <button type="button" class="btn ghost sm" data-act="daynight" style="margin-left:6px">${live.dayNight ? 'Not a day-night Test' : 'Day-night Test?'}</button></p>
+    <p class="hint" style="margin-top:8px">${c.day >= days && c.s === 2 ? 'Stumps on the last day ends the match as a draw.' : c.s < 2 ? `Press ${sessEnd(live, c.s)} at the break. “Stumps now” ends the day early (bad light, rain), and the rest of today's overs are lost.` : 'Press Stumps at the close of play.'} <button type="button" class="btn ghost sm" data-act="daynight" style="margin-left:6px">${live.dayNight ? 'Not a day-night Test' : 'Day-night Test?'}</button>${canEdit() ? '<button type="button" class="btn ghost sm" data-act="addbreak" style="margin-left:6px">Missed a break?</button>' : ''}</p>
   </div>`;
 }
 export function endInnings(reason) {
@@ -2822,6 +2822,42 @@ function goBackModal() {
     closeModal(); toast('Gone back. Undo to bring it back.');
   });
 }
+// Add a lunch/tea/dinner that was never pressed: put the break in at the start of an over, without losing any ball.
+function addBreakModal() {
+  if (!live || !canEdit() || !isTest()) return;
+  // Walk the log to know which day and session each point in the match falls in.
+  const at = []; let day = 1, s = 0;
+  live.log.forEach((e, k) => {
+    at[k] = { day, s };
+    if (e.t === 'session') { if (e.stumps || s === 2) { day++; s = 0; } else s++; }
+  });
+  const opts = [];
+  live.inns.forEach((inn, k) => {
+    let r = 0, w = 0;
+    inn.overs.forEach((o, n) => {
+      const li = o.balls.find(b => Number.isInteger(b.li))?.li;
+      const st = li != null ? at[li] : null;
+      if (st && st.s < 2) opts.push({ li, l: `Day ${st.day} · ${live.teams[inn.bat]}, ${innName(live, k)} · start of over ${n + 1} (${r}/${w}) · adds ${sessEnd(live, st.s)}` });
+      r += o.runs; w += o.wkts;
+    });
+  });
+  if (!opts.length) { toast('No place to add a break yet'); return; }
+  opts.reverse();
+  const body = openModal('Add a missed break', `
+    <p class="hint" style="margin:-6px 0 12px">Pick the over that started right after the break. It is added there as if you had pressed the button then. Every ball stays as scored, and the session table is worked out again. Undo takes it away.</p>
+    ${selectField('ab-at', 'Break came before', opts.map(o => ({ v: String(o.li), l: o.l })), String(opts[0].li))}
+    <p class="err-text" id="ab-err"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Add break</button></div>`);
+  body.addEventListener('click', e => {
+    const x = e.target.closest('[data-x]');
+    if (!x) return;
+    if (x.dataset.x === 'cancel') { closeModal(); return; }
+    const li = Number($('#ab-at', body).value);
+    const err = editLog(log => { log.splice(li, 0, { t: 'session', stumps: false }); return log; });
+    if (err) { $('#ab-err', body).textContent = `Can't add it there: ${err}.`; return; }
+    closeModal(); toast('Break added. Undo takes it away.');
+  });
+}
 function renameModal(m = live, onSave = names => renameAll(names)) {
   const inp = (id, v) => `<input id="${id}" type="text" maxlength="30" autocomplete="off" value="${esc(v)}" aria-label="Name">`;
   // Squad players who never batted or bowled (fielders, the player replaced by the impact player) can be renamed too.
@@ -2922,6 +2958,7 @@ export async function liveAction(action, el) {
     case 'rename': renameModal(); break;
     case 'undo': undo(); break;
     case 'goback': goBackModal(); break;
+    case 'addbreak': addBreakModal(); break;
     case 'relieve': relieveModal(); break;
     case 'keeper': keeperModal(); break;
     case 'xball': act({ t: 'xball' }, coreXball); break;
