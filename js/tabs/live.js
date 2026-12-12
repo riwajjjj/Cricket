@@ -166,6 +166,10 @@ export const ppsOf = (m, inn) => (inn?.so ? 3 : sizeOf(m, inn.bat) || m.pps); //
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 // Who bowled an over: one name, or the first bowler and whoever finished it.
 const overBowlers = (inn, o) => [o.bowler, ...(o.subs || []).map(x => x.bowler)].map(k => inn.bowlers[k]?.name).filter(Boolean).join(' / ');
+// The bowler's name in an over row. In the live match it's tappable, to change who bowled that over.
+const ovBowlerCell = (m, i, o) => m === live && canEdit()
+    ? `<button type="button" data-act="chbowler" data-inn="${m.inns.indexOf(i)}" data-ov="${i.overs.indexOf(o)}" title="Change this over's bowler" style="all:unset;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">${esc(overBowlers(i, o))}</button>`
+    : esc(overBowlers(i, o));
 const selectField = (id, label, opts, sel) => `<div class="field"><div class="lab"><label for="${id}">${esc(label)}</label></div><select id="${id}">${opts.map(o => `<option value="${esc(o.v)}"${o.v === sel ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`;
 export const freshLeft = i => ppsOf(live, i) - i.batters.length;
 export const canBringIn = i => freshLeft(i) > 0 || i.batters.some(b => b.retired);
@@ -2919,7 +2923,7 @@ export function liveHTML(animateLast) {
       ${matchupsCard(i)}
       ${lastOvers.length ? `<details class="card fold" data-fold="ro"${isOpen('ro') ? ' open' : ''}><summary><h2 class="card-title">Recent overs</h2><span class="fold-peek">Over ${i.overs.indexOf(lastOvers[0]) + 1}: ${lastOvers[0].runs} run${lastOvers[0].runs === 1 ? '' : 's'}${lastOvers[0].wkts ? `, ${plural(lastOvers[0].wkts, 'wicket')}` : ''}</span></summary><div class="tbl-wrap" style="margin-top:0"><table class="tbl"><tbody>${lastOvers.map(o => {
         const n = i.overs.indexOf(o) + 1;
-        return `<tr><td class="dim">Ov ${n}</td><td>${esc(overBowlers(i, o))}</td><td style="white-space:normal"><span class="mini-chips">${o.balls.map(b => chip(b, false, true)).join('')}</span></td><td class="num"><b>${o.runs}</b>${o.wkts ? ` <span class="neg">${o.wkts}w</span>` : ''}</td></tr>`;
+        return `<tr><td class="dim">Ov ${n}</td><td>${ovBowlerCell(live, i, o)}</td><td style="white-space:normal"><span class="mini-chips">${o.balls.map(b => chip(b, false, true)).join('')}</span></td><td class="num"><b>${o.runs}</b>${o.wkts ? ` <span class="neg">${o.wkts}w</span>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div></details>` : ''}
     </div>
   </div>
@@ -3249,7 +3253,7 @@ function partsHTML(m, i) {
 // The over-by-over table inside a scorecard's "Ball by ball" section.
 function bbbBody(m, i) {
     const ov = i.overs.filter(o => o.balls.length);
-    return `<div class="tbl-wrap"><table class="tbl"><tbody>${ov.map(o => `<tr><td class="dim">Ov ${i.overs.indexOf(o) + 1}</td><td>${esc(overBowlers(i, o))}</td><td style="white-space:normal"><span class="mini-chips">${o.balls.map(b => chip(b, false, true, m)).join('')}</span></td><td class="num"><b>${o.runs}</b></td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="tbl-wrap"><table class="tbl"><tbody>${ov.map(o => `<tr><td class="dim">Ov ${i.overs.indexOf(o) + 1}</td><td>${ovBowlerCell(m, i, o)}</td><td style="white-space:normal"><span class="mini-chips">${o.balls.map(b => chip(b, false, true, m)).join('')}</span></td><td class="num"><b>${o.runs}</b></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 const bbbOpen = new Set(); // which live innings have "Ball by ball" open, kept across re-renders
@@ -4099,6 +4103,61 @@ function goBackModal() {
     });
 }
 
+// Change who bowled one over, after the fact. The over's balls, runs and wickets move to the new bowler.
+function changeOverBowlerModal(k, n) {
+    if (!live || !canEdit()) return;
+    const inn = live.inns[k], o = inn?.overs[n];
+    const li = o?.balls.find(b => Number.isInteger(b.li))?.li;
+    if (li == null) return;
+    let at = -1;
+    for (let j = li - 1; j >= 0; j--) {
+        const t = live.log[j].t;
+        if (t === 'bowler' || t === 'start2' || t === 'so') {
+            at = j;
+            break;
+        }
+    }
+    if (at < 0) {
+        toast("Can't change the bowler of that over.");
+        return;
+    }
+    if (o.subs?.length) {
+        toast('A bowler was changed in the middle of that over, so it can\'t be changed here.');
+        return;
+    }
+    const field = live.log[at].t === 'bowler' ? 'name' : 'bw';
+    const sq = playersOf(live, 1 - inn.bat) || [];
+    const body = openModal('Change the bowler', `
+    <p class="hint" style="margin:-6px 0 12px">${esc(live.teams[inn.bat])} innings, over ${n + 1}: now ${esc(overBowlers(inn, o))}. The balls, runs and wickets of this over move to the new bowler. Every ball stays as scored.</p>
+    ${liveField('cb-name', 'Bowler for this over', '', {list: 'cb-list', wide: true})}
+    <datalist id="cb-list">${sq.map(nm => `<option value="${esc(nm)}"></option>`).join('')}</datalist>
+    <p class="err-text" id="cb-err"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Change bowler</button></div>`);
+    body.addEventListener('click', e => {
+        const x = e.target.closest('[data-x]');
+        if (!x) return;
+        if (x.dataset.x === 'cancel') {
+            closeModal();
+            return;
+        }
+        const name = $('#cb-name', body).value.trim().replace(/\s+/g, ' ');
+        if (!name) {
+            $('#cb-err', body).textContent = "Type the bowler's name.";
+            return;
+        }
+        const err = editLog(log => {
+            log[at][field] = name;
+            return log;
+        });
+        if (err) {
+            $('#cb-err', body).textContent = `Can't change it: ${err}.`;
+            return;
+        }
+        closeModal();
+        toast('Bowler changed. Undo changes it back.');
+    });
+}
+
 let lastSessionPress = 0;
 
 // Take out a break that was pressed by mistake (a double click, say). Balls are untouched.
@@ -4397,6 +4456,9 @@ export async function liveAction(action, el) {
             break;
         case 'goback':
             goBackModal();
+            break;
+        case 'chbowler':
+            changeOverBowlerModal(Number(el.dataset.inn), Number(el.dataset.ov));
             break;
         case 'addbreak':
             addBreakModal();
