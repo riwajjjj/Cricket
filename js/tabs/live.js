@@ -539,7 +539,7 @@ function coreBall(ev) {
         const outIdx = ev.how === 'run out' && ev.outWho === 'non' ? nonBefore : strikerBefore;
         const ob = i.batters[outIdx];
         ob.out = true;
-        ob.how = dismissalText(ev.how, bw.name, ev.fielder, keeperOf(live, 1 - i.bat));
+        ob.how = dismissalText(ev.how, bw.name, ev.fielder, ev.subWk && ev.fielder ? ev.fielder : keeperOf(live, 1 - i.bat));
         ob.dis = {how: ev.how, bowler: ev.how === 'run out' ? '' : bw.name, fielder: (ev.fielder || '').trim()};
         i.wkts++;
         over.wkts++;
@@ -3802,7 +3802,7 @@ function fielderField(i, id = 'wk-fielder', label = 'Fielder') {
         v: n,
         l: n + roleTag(live, 1 - i.bat, n) + (bowler && sameName(n, bowler) ? ' (bowler)' : '')
     })), {v: 'sub', l: 'Substitute fielder'}];
-    return selectField(id, label, opts, '').replace(/^<div class="field">|<\/div>$/g, '') + (id === 'wk-fielder' ? '<input id="wk-sub" type="text" maxlength="30" autocomplete="off" placeholder="Substitute\'s name (optional)" aria-label="Substitute fielder\'s name" style="margin-top:8px" hidden>' : '');
+    return selectField(id, label, opts, '').replace(/^<div class="field">|<\/div>$/g, '') + (id === 'wk-fielder' ? '<input id="wk-sub" type="text" maxlength="30" autocomplete="off" placeholder="Substitute\'s name (optional)" aria-label="Substitute fielder\'s name" style="margin-top:8px" hidden><label class="check" id="wk-subk-w" style="margin-top:8px" hidden><input type="checkbox" id="wk-subk"> The substitute was keeping wicket (adds †)</label>' : '');
 }
 
 const TYPES = {
@@ -3906,6 +3906,8 @@ export function wicketModal() {
             sb.hidden = e.target.value !== 'sub';
             if (!sb.hidden) sb.focus();
         }
+        const sk = $('#wk-subk-w', body);
+        if (sk) sk.hidden = e.target.value !== 'sub';
     });
     body.addEventListener('click', e => {
         const bl = e.target.closest('[data-ball]'), h = e.target.closest('[data-how]'),
@@ -3953,6 +3955,7 @@ export function wicketModal() {
                 fielder,
                 newBatter: $('#wk-new')?.value || ''
             };
+            if (($('#wk-fielder')?.value || '') === 'sub' && $('#wk-subk', body)?.checked) ev.subWk = true; // a substitute keeping wicket
             if (impOn()) {
                 const nm = impactInVal(body, 'wk-ip'), out = $('#wk-imp-out', body)?.value;
                 const skip = how === 'run out' && who === 'non' ? i.non : i.striker;
