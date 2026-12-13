@@ -732,7 +732,7 @@ function commentAction(e, before) {
             say('event', `${cap1(soName(i.so))}: ${live.teams[i.bat]} ${i.target != null ? `need ${i.target} off the over` : 'bat first'}. ${i.batters[0].name} and ${i.batters[1].name}; ${i.bowlers[0].name} to bowl.`);
             break;
         case 'daynight':
-            say('event', e.on ? 'Marked as a day-night Test: the first break is dinner' : 'Marked as a normal Test: lunch, tea and stumps');
+            say('event', e.on ? 'Marked as a day-night Test: tea, then dinner, then stumps' : 'Marked as a normal Test: lunch, tea and stumps');
             break;
         case 'dayovers': {
             const B = Math.round(e.overs * 6);
@@ -1628,9 +1628,9 @@ function testNeed(team4, m = live) {
    innings totals at its end, so runs, wickets and overs per session can be worked out afterwards. */
 const DAY_BALLS = 90 * 6;
 export const SESS = ['Morning', 'Afternoon', 'Evening'], SESS_END = ['Lunch', 'Tea', 'Stumps'];
-// A day-night (pink ball) Test starts in the afternoon: the first break is dinner, then tea, then stumps.
+// A day-night (pink ball) Test starts in the afternoon: the first break is tea, then dinner, then stumps.
 export const sessName = (m, s) => (m?.dayNight ? ['First', 'Second', 'Third'] : SESS)[s];
-export const sessEnd = (m, s) => (m?.dayNight ? ['Dinner', 'Tea', 'Stumps'] : SESS_END)[s];
+export const sessEnd = (m, s) => (m?.dayNight ? ['Tea', 'Dinner', 'Stumps'] : SESS_END)[s];
 const snapInns = (m = live) => m.inns.map(i => ({bat: i.bat, runs: i.runs, wkts: i.wkts, balls: i.balls}));
 const ballsOf = s => s.reduce((a, x) => a + x.balls, 0);
 // The match clock. Matches started before sessions existed count everything so far as day 1, morning.
@@ -2440,7 +2440,7 @@ export function setupHTML() {
         v: String(d),
         l: `${d} day${d > 1 ? 's' : ''} · follow-on at ${FOLLOW_ON[d]}`
     })), '5')}
-      <label class="check" id="ls-dn-wrap" style="margin-top:8px"><input type="checkbox" id="ls-dn"> Day-night Test (pink ball: first break is dinner)</label>
+      <label class="check" id="ls-dn-wrap" style="margin-top:8px"><input type="checkbox" id="ls-dn"> Day-night Test (pink ball: tea, then dinner)</label>
     </div>
     <div class="modal-actions" style="justify-content:flex-start;margin-top:10px"><button type="button" class="btn ghost sm" data-act="swap-teams">Swap batting order</button></div>
     <div class="grid-2 squads">
@@ -4454,7 +4454,7 @@ export async function liveAction(action, el) {
         case 'daynight': {
             const on = !live.dayNight;
             const err = act({t: 'daynight', on}, () => coreDayNight(on));
-            toast(err ? `Can't do that: ${err}.` : on ? 'Day-night Test: first break is now dinner' : 'Back to lunch, tea and stumps');
+            toast(err ? `Can't do that: ${err}.` : on ? 'Day-night Test: tea, then dinner' : 'Back to lunch, tea and stumps');
             break;
         }
         case 'session': {
