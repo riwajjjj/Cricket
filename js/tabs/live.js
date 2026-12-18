@@ -3974,11 +3974,12 @@ export function wicketModal() {
 }
 
 function moreRunsModal() {
-    let ran = 1, ot = false, to = 'bat', pen = false;
+    let ran = 1, ot = false, to = 'bat', pen = false, dead = false;
     const body = openModal('Other runs', `
     <div class="modal-block"><p class="modal-sub">Runs completed by running</p><div class="seg" id="mr-ran">${[0, 1, 2, 3, 4, 5, 6, 7].map(r => `<button type="button" data-ran="${r}" aria-pressed="${r === ran}">${r}</button>`).join('')}</div></div>
     <div class="modal-block"><label class="check" style="font-size:.9rem;color:var(--fg-2)"><input type="checkbox" id="mr-ot"> Overthrow went to the boundary (+4)</label></div>
     <div class="modal-block"><label class="check" style="font-size:.9rem;color:var(--fg-2)"><input type="checkbox" id="mr-pen"> Plus 5 penalty runs to the batting side: the ball hit a fielder's helmet on the ground, or was fielded illegally</label></div>
+    <div class="modal-block" id="mr-deadwrap" hidden><p class="modal-sub">The delivery</p><div class="seg" id="mr-dead"><button type="button" data-dead="0" aria-pressed="true">Counts as a ball</button><button type="button" data-dead="1" aria-pressed="false">Dead ball: doesn't count, bowled again</button></div></div>
     <div class="modal-block"><p class="modal-sub">Credited to</p><div class="seg" id="mr-to"><button type="button" data-to="bat" aria-pressed="true">Batter</button><button type="button" data-to="b" aria-pressed="false">Byes</button><button type="button" data-to="lb" aria-pressed="false">Leg byes</button></div></div>
     <p class="answer" style="display:block;margin-top:16px" id="mr-sum"></p>
     <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Add runs</button></div>`);
@@ -3986,6 +3987,10 @@ function moreRunsModal() {
     const total = () => ran + (ot ? 4 : 0);
     const sum = () => {
         const t = total();
+        if (pen && dead) {
+            $('#mr-sum').innerHTML = '<strong>5 penalty runs</strong> to the batting side, as extras. The delivery is a dead ball: it doesn\'t count as one of the six, the batter doesn\'t face it, the bowler isn\'t charged, and any runs run are ignored. It shows as 5pen, and the over gets an extra ball.';
+            return;
+        }
         const p = pen ? ' Plus <strong>5 penalty runs</strong> to extras. The ball counts, and the five don\'t go to the batter or the bowler.' : '';
         $('#mr-sum').innerHTML = t === 0 ? (pen ? `A dot ball for the batter.${p}` : 'No runs: use the dot-ball button for this.') : `<strong>${plural(t, 'run')}</strong> to ${to === 'bat' ? 'the batter' : to === 'b' ? 'byes' : 'leg byes'}. ${ran % 2 ? 'The batters crossed, so strike changes.' : 'Strike stays the same.'}${p}`;
     };
@@ -3996,6 +4001,11 @@ function moreRunsModal() {
     });
     $('#mr-pen').addEventListener('change', e => {
         pen = e.target.checked;
+        $('#mr-deadwrap').hidden = !pen;
+        if (!pen) {
+            dead = false;
+            press($('#mr-dead'), 'dead', 0);
+        }
         if (pen && ran === 1 && !ot) {
             ran = 0;
             press($('#mr-ran'), 'ran', 0);
@@ -4003,7 +4013,13 @@ function moreRunsModal() {
         sum();
     });
     body.addEventListener('click', e => {
-        const a = e.target.closest('[data-ran]'), t = e.target.closest('[data-to]'), x = e.target.closest('[data-x]');
+        const a = e.target.closest('[data-ran]'), t = e.target.closest('[data-to]'), x = e.target.closest('[data-x]'),
+            d = e.target.closest('[data-dead]');
+        if (d) {
+            dead = d.dataset.dead === '1';
+            press($('#mr-dead'), 'dead', d.dataset.dead);
+            sum();
+        }
         if (a) {
             ran = Number(a.dataset.ran);
             press($('#mr-ran'), 'ran', ran);
@@ -4025,6 +4041,11 @@ function moreRunsModal() {
                 return;
             }
             closeModal();
+            if (pen && dead) {
+                awardPenalty(true);
+                toast('5 penalty runs. The delivery doesn\'t count.');
+                return;
+            }
             const ev = {
                 type: t2 === 0 || to === 'bat' ? 'run' : to,
                 runs: t2,
@@ -4077,7 +4098,7 @@ function penaltyModal() {
     const body = openModal('Penalty runs', `
     <p class="modal-sub">Award 5 penalty runs to</p>
     <div class="opt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button type="button" data-pen="bat" style="font-size:1rem">${esc(bat)}<br><span style="font:500 .75rem var(--f-body);color:var(--muted)">batting now</span></button><button type="button" data-pen="fld" style="font-size:1rem">${esc(fld)}<br><span style="font:500 .75rem var(--f-body);color:var(--muted)">fielding now</span></button></div>
-    <p class="hint">Runs to the batting side are added straight to the score. Runs to the fielding side are ${esc(fieldNote)}. Neither counts as a ball. If the penalty came off a delivery (the ball hit a fielder's helmet on the ground), use <b>MORE</b> on the scoring pad instead and tick the penalty box, so the ball counts too.</p>`);
+    <p class="hint">Runs to the batting side are added straight to the score. Runs to the fielding side are ${esc(fieldNote)}. Neither counts as a ball. If the penalty came off a delivery (the ball hit a fielder's helmet on the ground), use <b>MORE</b> on the scoring pad instead and tick the penalty box. There you choose whether the delivery counts as a ball or is a dead ball that is bowled again.</p>`);
     body.addEventListener('click', e => {
         const b = e.target.closest('[data-pen]');
         if (!b) return;
