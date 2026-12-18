@@ -4306,7 +4306,7 @@ function removeBreakModal() {
     });
 }
 
-// Add a lunch/tea/dinner that was never pressed: put the break in at the start of an over, without losing any ball.
+// Add a lunch/tea/dinner that was never pressed: put the break in at an over start, or after any ball of an over, without losing any ball.
 function addBreakModal() {
     if (!live || !canEdit() || !isTest()) return;
     // Walk the log to know which day and session each point in the match falls in.
@@ -4321,30 +4321,62 @@ function addBreakModal() {
             } else s++;
         }
     });
-    const opts = [];
+    const overs = [];
     live.inns.forEach((inn, k) => {
         let r = 0, w = 0;
         inn.overs.forEach((o, n) => {
             const li = o.balls.find(b => Number.isInteger(b.li))?.li;
             const st = li != null ? at[li] : null;
-            if (st && st.s < 2) opts.push({
-                li,
-                l: `Day ${st.day} · ${live.teams[inn.bat]}, ${innName(live, k)} · start of over ${n + 1} (${r}/${w}) · adds ${sessEnd(live, st.s)}`
-            });
+            if (st && st.s < 2) {
+                const balls = [];
+                let legalSoFar = 0, rr = r, ww = w;
+                o.balls.forEach(b => {
+                    if (!Number.isInteger(b.li)) return;
+                    const isLegal = !/^(\d*wd|nb|5pen)/.test(b.l); // wides, no-balls and penalty-only chips aren't one of the six
+                    if (isLegal) legalSoFar++;
+                    balls.push({
+                        li: b.li,
+                        l: `After ${n}.${legalSoFar}${isLegal ? '' : ` (${b.l})`}${/W/.test(b.l) ? ' · wicket' : ''}`
+                    });
+                });
+                overs.push({
+                    k,
+                    n,
+                    li,
+                    st,
+                    r,
+                    w,
+                    balls,
+                    text: `Day ${st.day} · ${live.teams[inn.bat]}, ${innName(live, k)} · over ${n + 1} (${r}/${w} at its start)`
+                });
+            }
             r += o.runs;
             w += o.wkts;
         });
     });
-    if (!opts.length) {
+    if (!overs.length) {
         toast('No place to add a break yet');
         return;
     }
-    opts.reverse();
+    overs.reverse();
     const body = openModal('Add a missed break', `
-    <p class="hint" style="margin:-6px 0 12px">Pick the over that started right after the break. It is added there as if you had pressed the button then. Every ball stays as scored, and the session table is worked out again. Undo takes it away.</p>
-    ${selectField('ab-at', 'Break came before', opts.map(o => ({v: String(o.li), l: o.l})), String(opts[0].li))}
+    <p class="hint" style="margin:-6px 0 12px">Pick the over, then say where in it the break came. It is added there as if you had pressed the button then. Every ball stays as scored, and the session table is worked out again. Undo takes it away.</p>
+    ${selectField('ab-over', 'Over', overs.map((o, x) => ({v: String(x), l: o.text})), '0')}
+    ${selectField('ab-at', 'The break came', [], '')}
+    <p class="hint" id="ab-what" style="margin:8px 0 0"></p>
     <p class="err-text" id="ab-err"></p>
     <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Add break</button></div>`);
+    const fill = () => {
+        const o = overs[Number($('#ab-over', body).value)];
+        const opts = [{
+            v: String(o.li),
+            l: `Before the first ball (start of over ${o.n + 1})`
+        }, ...o.balls.map(b => ({v: String(b.li + 1), l: b.l}))];
+        $('#ab-at', body).innerHTML = opts.map(x => `<option value="${esc(x.v)}">${esc(x.l)}</option>`).join('');
+        $('#ab-what', body).textContent = `This adds ${sessEnd(live, o.st.s)}.`;
+    };
+    fill();
+    $('#ab-over', body).addEventListener('change', fill);
     body.addEventListener('click', e => {
         const x = e.target.closest('[data-x]');
         if (!x) return;
