@@ -1854,7 +1854,7 @@ export function testCardHTML() {
     if (live.status === 'live') {
         const age = ballAge(i);
         lines.push(age >= NEW_BALL
-            ? `<li><span>New ball</span><b class="pos">Available · this one is ${fmtOvers(age)} overs old <button type="button" class="btn sm" data-act="newball" style="margin-left:8px">Take new ball</button></b></li>`
+            ? `<li><span>New ball</span><b class="pos">Available · this one is ${fmtOvers(age)} overs old <button type="button" class="btn sm" data-act="newball" style="margin-left:8px">Take new ball</button>${canEdit() ? '<button type="button" class="btn ghost sm" data-act="addnewball" style="margin-left:6px">Took it earlier?</button>' : ''}</b></li>`
             : `<li><span>Ball age</span><b>${fmtOvers(age)} overs · new ball due in ${fmtOvers(NEW_BALL - age)}</b></li>`);
         const fo = live.followOn || 200, i1 = live.inns[0];
         if (n === 2 && i1.runs >= fo) {
@@ -4215,6 +4215,51 @@ function changeOverBowlerModal(k, n) {
 
 let lastSessionPress = 0;
 
+// The new ball was taken some overs ago but never pressed: put it in at the start of the over it was taken.
+function addNewBallModal() {
+    if (!live || !canEdit() || !isTest()) return;
+    const k = live.inns.length - 1, inn = live.inns[k];
+    const opts = [];
+    let balls = 0;
+    inn.overs.forEach((o, n) => {
+        const li = o.balls.find(b => Number.isInteger(b.li))?.li;
+        if (li != null && balls - (inn.newBall || 0) >= NEW_BALL) opts.push({
+            v: String(li),
+            l: `Start of over ${n + 1} · ${live.teams[inn.bat]} ${inn.overs.slice(0, n).reduce((a, x) => a + x.runs, 0)}/${inn.overs.slice(0, n).reduce((a, x) => a + (x.wkts || 0), 0)} · old ball ${fmtOvers(balls - (inn.newBall || 0))} overs`
+        });
+        balls += o.legal || 0;
+    });
+    if (!opts.length) {
+        toast('The old ball is not yet 80 overs old at any over');
+        return;
+    }
+    opts.reverse();
+    const body = openModal('New ball taken earlier', `
+    <p class="hint" style="margin:-6px 0 12px">Pick the over the new ball was taken at. It is recorded there as if you had pressed the button then, so the ball age counts from that over. Every ball stays as scored. Undo takes it away.</p>
+    ${selectField('anb-at', 'New ball taken at', opts, opts[0].v)}
+    <p class="err-text" id="anb-err"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Add new ball</button></div>`);
+    body.addEventListener('click', e => {
+        const x = e.target.closest('[data-x]');
+        if (!x) return;
+        if (x.dataset.x === 'cancel') {
+            closeModal();
+            return;
+        }
+        const li = Number($('#anb-at', body).value);
+        const err = editLog(log => {
+            log.splice(li, 0, {t: 'newball'});
+            return log;
+        });
+        if (err) {
+            $('#anb-err', body).textContent = `Can't add it there: ${err}.`;
+            return;
+        }
+        closeModal();
+        toast('New ball added. Undo takes it away.');
+    });
+}
+
 // Take out a break that was pressed by mistake (a double click, say). Balls are untouched.
 function removeBreakModal() {
     if (!live || !canEdit() || !isTest()) return;
@@ -4491,6 +4536,9 @@ export async function liveAction(action, el) {
         }
         case 'comm':
             openCommentary(live, `${live.teams[0]} v ${live.teams[1]}`);
+            break;
+        case 'addnewball':
+            addNewBallModal();
             break;
         case 'newball': {
             const err = act({t: 'newball'}, coreNewBall);
