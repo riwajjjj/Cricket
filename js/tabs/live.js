@@ -292,6 +292,49 @@ function runEntry(e) {
     }
 }
 
+// Bump this when scoring rules change, so matches scored under the old rules are worked out again from their logs.
+const CALC = 2;
+
+// A match's figures worked out again from its ball-by-ball log, or null if that isn't possible.
+function recalcData(data) {
+    if (!data || !data.init || !Array.isArray(data.log)) return null;
+    const real = live;
+    try {
+        live = JSON.parse(JSON.stringify(data));
+        const err = rebuild(live.log.map(x => JSON.parse(JSON.stringify(x))));
+        return err ? null : live;
+    } catch {
+        return null;
+    } finally {
+        live = real;
+    }
+}
+
+// On opening the app: work out the current match and every saved match again once per rules change.
+function recalcAll() {
+    try {
+        if (live && live.calc !== CALC) {
+            const nd = recalcData(live);
+            if (nd) live = nd; else live.calc = CALC;
+            saveLive();
+        }
+        const ms = store.get('matches', []);
+        if (!Array.isArray(ms)) return;
+        let changed = false;
+        ms.forEach(m => {
+            if (!m || !m.data || m.data.calc === CALC) return;
+            const nd = recalcData(m.data);
+            if (nd) {
+                nd.id = m.data.id ?? nd.id;
+                m.data = nd;
+            } else m.data.calc = CALC;
+            changed = true;
+        });
+        if (changed) store.set('matches', ms);
+    } catch { /* leave everything as it was */
+    }
+}
+
 // Rebuild the whole match from its starting point and a (possibly edited) log.
 function rebuild(log) {
     const prev = live, init = live.init;
@@ -317,6 +360,7 @@ function rebuild(log) {
     live.id = prev.id;
     live.created = prev.created;
     live.tournament = prev.tournament;
+    live.calc = CALC;
     return null;
 }
 
@@ -380,15 +424,15 @@ function coreBall(ev) {
             st.runs += r;
             st.balls++;
             if (r === 0) dot();
-            if (!ev.ot) {
+            if (!ev.ot && ev.ran == null) {
                 if (r === 4) st.f4++;
                 if (r === 6) st.f6++;
-            }
+            } // a 4 or 6 run by running (MORE) isn't a boundary
             total = bowlerRuns = r;
             ran = ev.ran ?? r;
             if (ev.dead) legal = false; // a dead ball the batter faced: it isn't one of the six, and the bowler isn't charged
             label = r === 0 ? '•' : String(r) + (ev.ot ? 'ot' : '');
-            cls = ev.ot ? '' : r === 0 ? 'd0' : r === 4 ? 'd4' : r === 6 ? 'd6' : '';
+            cls = ev.ot || ev.ran != null && r > 0 ? '' : r === 0 ? 'd0' : r === 4 ? 'd4' : r === 6 ? 'd6' : '';
             break;
         case 'wd':
             legal = false;
@@ -505,7 +549,7 @@ function coreBall(ev) {
         mu.balls++;
         mu.runs += batRuns;
         if (batRuns === 0) mu.dots++;
-        if (!ev.ot && (ev.type === 'run' || (ev.type === 'nb' && !ev.bye))) {
+        if (!ev.ot && (ev.type === 'run' ? ev.ran == null : (ev.type === 'nb' && !ev.bye))) {
             if (r === 4) mu.f4++;
             if (r === 6) mu.f6++;
         }
@@ -615,7 +659,7 @@ function commentBall({i, ev, bw, st, cm, total, r, batRuns, stand, strikerBefore
     switch (ev.type) {
         case 'run':
             if (ev.ot) text = `${plural(r, 'run')}, overthrows included${where}`;
-            else if (r === 4 || r === 6) {
+            else if ((r === 4 || r === 6) && ev.ran == null) {
                 kind = r === 4 ? 'four' : 'six';
                 text = `${big(r)}${where}`;
             } else text = r === 0 ? 'no run' : `${plural(r, 'run')}${where}`;
@@ -5340,3 +5384,5 @@ export function openScorecard(m, title) {
         else if (x.dataset.x === 'img') scorecardImage(m); else printScorecard(m);
     });
 }
+
+recalcAll();
