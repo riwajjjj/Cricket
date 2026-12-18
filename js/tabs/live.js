@@ -229,6 +229,16 @@ function act(entry, core, {animate = false} = {}) {
     undoStack.push(snap);
     if (undoStack.length > 60) undoStack.shift();
     if (Array.isArray(live.log)) live.log.push(entry);
+    if (live.redo) {
+        const e2 = redoSplice();
+        if (e2) {
+            live = JSON.parse(undoStack.pop());
+            saveLive();
+            renderLiveAll();
+            return `that would break the later innings (${e2})`;
+        }
+        if (!live.redo) toast('Innings scored again. The later innings are back as they were.');
+    }
     if (!wasDone && live.status === 'done') matchFinished();
     saveLive();
     renderLiveAll(animate);
@@ -361,6 +371,7 @@ function rebuild(log) {
     live.created = prev.created;
     live.tournament = prev.tournament;
     live.calc = CALC;
+    if (prev.redo) live.redo = prev.redo;
     return null;
 }
 
@@ -381,6 +392,13 @@ export function editLog(change) {
     const log = change(live.log.map(x => JSON.parse(JSON.stringify(x))));
     const err = rebuild(log);
     if (err) return err;
+    if (live.redo) {
+        const e2 = redoSplice();
+        if (e2) {
+            live = JSON.parse(snap);
+            return `that would break the later innings (${e2})`;
+        }
+    }
     undoStack.push(snap);
     if (undoStack.length > 60) undoStack.shift();
     if (live.status === 'done') {
@@ -2370,8 +2388,92 @@ function relieveModal() {
 // Undo works from saved copies of the match for the last 60 actions (40 after a reload). Past those,
 // it rebuilds the match from its ball-by-ball record without the last action, so it never runs out.
 export const canUndo = () => !!live && (undoStack.length > 0 || (canEdit() && live.log.length > 0));
-
 // Go back to just before log entry n: everything from there on is removed.
+/* ---------- Redo an innings (Test) ----------
+   Takes one innings out of the log and starts it again from its first ball, keeping the later innings aside.
+   When the new innings ends, the later innings are replayed on top of it. live.redo holds the original log. */
+const cloneE = x => JSON.parse(JSON.stringify(x));
+
+function startRedo(n) {
+    if (!live || !canEdit()) return 'This match can\'t be edited.';
+    if (live.redo) return 'A redo is already in progress.';
+    if (!isTest()) return 'Redo only works for Test matches.';
+    const log = live.log, starts = [];
+    log.forEach((e, j) => {
+        if (e.t === 'start2') starts.push(j);
+    });
+    if (!Number.isInteger(n) || n < 0 || n >= live.inns.length || (n > 0 && starts[n - 1] == null)) return 'That innings can\'t be found.';
+    const S = n === 0 ? -1 : starts[n - 1];
+    const E = starts[n] != null ? starts[n] : log.length;
+    const keep = log.slice(S + 1, E).filter(e => e.t === 'rename' || e.t === 'keeper' || e.t === 'daynight');
+    const head = log.slice(0, S + 1).concat(keep).map(cloneE);
+    const snap = JSON.stringify(live), orig = log.map(cloneE);
+    const err = rebuild(head);
+    if (err) return err;
+    live.redo = {n, orig, E};
+    undoStack.push(snap);
+    if (undoStack.length > 60) undoStack.shift();
+    saveLive();
+    renderLiveAll();
+    return null;
+}
+
+// Called after each action: once the innings being redone has ended, put the later innings back.
+function redoSplice() {
+    const r = live.redo;
+    if (!r || live.status === 'live' || live.inns.length !== r.n + 1) return null;
+    const err = rebuild(live.log.concat(r.orig.slice(r.E)).map(cloneE));
+    if (err) return err;
+    delete live.redo;
+    return null;
+}
+
+function cancelRedo() {
+    if (!live || !live.redo) return;
+    const snap = JSON.stringify(live), orig = live.redo.orig;
+    const err = rebuild(orig.map(cloneE));
+    if (err) {
+        toast(`Can't cancel: ${err}.`);
+        return;
+    }
+    delete live.redo;
+    undoStack.push(snap);
+    if (undoStack.length > 60) undoStack.shift();
+    saveLive();
+    renderLiveAll();
+    toast('Redo cancelled. The match is as it was.');
+}
+
+const redoBtn = cls => (canEdit() && isTest() && !live.redo ? `<button type="button" class="btn ghost${cls}" data-act="redo">Redo an innings</button>` : '');
+
+function redoModal() {
+    if (!live || !canEdit() || live.redo) return;
+    const opts = live.inns.map((i, k) => ({
+        v: String(k),
+        l: `${innName(live, k)} · ${live.teams[i.bat]} ${i.runs}/${i.wkts}`
+    }));
+    const body = openModal('Redo an innings', `
+    <p class="hint" style="margin:-6px 0 12px">That innings is cleared and you score it again from its first ball, with the same opening batters and bowler. The other innings stay as they are and are put back once the new innings ends (all out or declared). Breaks and the new ball in that innings need pressing again. Undo or "Cancel redo" brings the old one back.</p>
+    ${selectField('rd-inn', 'Innings to redo', opts, opts.length > 1 ? '1' : '0')}
+    <p class="err-text" id="rd-err"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Start redo</button></div>`);
+    body.addEventListener('click', e => {
+        const x = e.target.closest('[data-x]');
+        if (!x) return;
+        if (x.dataset.x === 'cancel') {
+            closeModal();
+            return;
+        }
+        const err = startRedo(Number($('#rd-inn', body).value));
+        if (err) {
+            $('#rd-err', body).textContent = err;
+            return;
+        }
+        closeModal();
+        toast('Score the innings again. The later innings come back when it ends.');
+    });
+}
+
 function rewindTo(n, keepUndo) {
     const wasDone = live.status === 'done', snap = JSON.stringify(live);
     const err = rebuild(live.log.slice(0, n));
@@ -2948,7 +3050,7 @@ export function liveHTML(animateLast) {
             <button type="button" class="btn ghost sm" data-act="relieve">Change bowler</button>
             <button type="button" class="btn ghost sm" data-act="keeper">Change keeper</button>
             ${over.legal >= 1 && over.legal <= 5 && !i.xball ? '<button type="button" class="btn ghost sm" data-act="short">End over early</button>' : ''}
-            ${canEdit() ? '<button type="button" class="btn ghost sm" data-act="goback">Go back to an over</button>' : ''}
+            ${canEdit() && !live.redo ? '<button type="button" class="btn ghost sm" data-act="goback">Go back to an over</button>' : ''}${redoBtn(' sm')}
             <button type="button" class="btn ghost sm" data-act="save-file">Save match file</button>
             <button type="button" class="btn ghost sm danger" data-act="end-inn">${isTest() ? 'Declare' : 'End innings'}</button>
             ${isTest() ? '<button type="button" class="btn ghost sm" data-act="draw">End as a draw</button>' : '<button type="button" class="btn ghost sm" data-act="abandon">No result</button>'}
@@ -3138,7 +3240,7 @@ export function breakHTML() {
       ${test ? '<button type="button" class="btn ghost" data-act="draw">End as a draw</button>' : '<button type="button" class="btn ghost" data-act="abandon">No result</button>'}
       ${impactAvail() ? '<button type="button" class="btn ghost" data-act="impact">Impact player</button>' : ''}
       <button type="button" class="btn ghost" data-act="undo"${canUndo() ? '' : ' disabled'}>Undo last ball</button>
-      ${canEdit() ? '<button type="button" class="btn ghost" data-act="goback">Go back to an over</button>' : ''}
+      ${canEdit() && !live.redo ? '<button type="button" class="btn ghost" data-act="goback">Go back to an over</button>' : ''}${redoBtn('')}
       <button type="button" class="btn ghost" data-act="save-file">Save match file</button>
     </div>
   </div>
@@ -3245,7 +3347,7 @@ function coreStart2(s, ns, bw, bat, lost = 0) {
 export function doneHTML() {
     return `${boardHTML()}<div class="card result-banner"><h2 class="card-title">Result</h2><p style="margin:0;font:700 1.4rem/1.25 var(--f-display);letter-spacing:.02em">${esc(live.result)}</p>
     <p class="hint">${live.inns.map(i => `${esc(live.teams[i.bat])} ${i.runs}/${i.wkts} (${i.so ? soName(i.so) : `${fmtOvers(i.balls)} ov`})`).join(' · ')}</p>
-    <div class="modal-actions" style="justify-content:flex-start"><button type="button" class="btn" data-act="save-match">Save match</button><button type="button" class="btn ghost" data-act="image">Share as image</button><button type="button" class="btn ghost" data-act="sc-image">Scorecard image</button><button type="button" class="btn ghost" data-act="print">Print or save as PDF</button><button type="button" class="btn ghost" data-act="csv">Scorecard CSV</button><button type="button" class="btn ghost" data-act="save-file">Save match file</button><button type="button" class="btn ghost" data-act="undo"${canUndo() ? '' : ' disabled'}>Undo last ball</button>${canEdit() ? '<button type="button" class="btn ghost" data-act="goback">Go back to an over</button>' : ''}</div></div>${soDue() ? soFormHTML() : ''}`;
+    <div class="modal-actions" style="justify-content:flex-start"><button type="button" class="btn" data-act="save-match">Save match</button><button type="button" class="btn ghost" data-act="image">Share as image</button><button type="button" class="btn ghost" data-act="sc-image">Scorecard image</button><button type="button" class="btn ghost" data-act="print">Print or save as PDF</button><button type="button" class="btn ghost" data-act="csv">Scorecard CSV</button><button type="button" class="btn ghost" data-act="save-file">Save match file</button><button type="button" class="btn ghost" data-act="undo"${canUndo() ? '' : ' disabled'}>Undo last ball</button>${canEdit() ? '<button type="button" class="btn ghost" data-act="goback">Go back to an over</button>' : ''}${redoBtn('')}</div></div>${soDue() ? soFormHTML() : ''}`;
 }
 
 // A ball in an over. In the live match it's a button that opens the edit dialog.
@@ -3505,7 +3607,8 @@ export function renderLiveAll(animateLast = false) {
         liveCharts(null);
         return;
     }
-    main.innerHTML = live.status === 'live' ? liveHTML(animateLast) : live.status === 'break' ? breakHTML() : doneHTML();
+    const rb = live.redo ? `<div class="card"><p class="hint" style="margin:0 0 10px"><b>Redoing the ${esc(innName(live, live.redo.n))}.</b> Score it again. When it ends, the later innings are put back as they were.</p><button type="button" class="btn ghost sm" data-act="redo-cancel">Cancel redo</button></div>` : '';
+    main.innerHTML = rb + (live.status === 'live' ? liveHTML(animateLast) : live.status === 'break' ? breakHTML() : doneHTML());
     $('#tab-live').classList.add('match-on');
     miniBar();
     actions.innerHTML = `${live.status !== 'done' ? `<button type="button" class="btn ghost" data-act="save-match">Save progress</button>` : ''}${live.status !== 'live' ? '<button type="button" class="btn ghost" data-act="rename">Edit names</button>' : ''}<button type="button" class="btn ghost danger" data-act="new">New match</button>`;
@@ -4156,6 +4259,10 @@ function penaltyModal() {
 // Go back to the start of any over: the match is rebuilt from its ball-by-ball record up to that point.
 function goBackModal() {
     if (!live || !canEdit()) return;
+    if (live.redo) {
+        toast('Finish or cancel the redo first.');
+        return;
+    }
     const opts = [];
     live.inns.forEach((inn, k) => {
         let r = 0, w = 0;
@@ -4650,6 +4757,12 @@ export async function liveAction(action, el) {
             break;
         case 'goback':
             goBackModal();
+            break;
+        case 'redo':
+            redoModal();
+            break;
+        case 'redo-cancel':
+            cancelRedo();
             break;
         case 'chbowler':
             changeOverBowlerModal(Number(el.dataset.inn), Number(el.dataset.ov));
