@@ -2909,7 +2909,7 @@ export function liveHTML(animateLast) {
             </div>
           </div>
           <label class="check ww-toggle"><input type="checkbox" id="ww-on"${store.get('wwOn', false) ? ' checked' : ''}> Wagon wheel: ask where each scoring shot went</label>
-          <p class="hint">Keyboard: 0–6 for runs, W for a wicket, U to undo. MORE covers 5s, 7s and overthrows.</p>
+          <p class="hint">Keyboard: 0–6 for runs, W wicket, D wide, N no-ball, B bye, L leg bye, M more, U undo. In a runs popup a number key picks that many (B and L switch a no-ball's runs to byes or leg byes). MORE covers 5s, 7s and overthrows.</p>
         </div>
       </div>
     </div>
@@ -4666,8 +4666,25 @@ $('#tab-live').addEventListener('keydown', e => {
     }
 });
 document.addEventListener('keydown', e => {
-    if (nav.active !== 'live' || !live || !modal.hidden) return;
+    if (nav.active !== 'live' || !live) return;
     if (e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!modal.hidden) { // inside a runs popup (wide, no-ball, bye, leg bye): a number key picks that many, B / L switch a no-ball's runs to byes / leg byes
+        const mb = $('#modal-body');
+        if (!mb || !mb.querySelector('.opt-grid')) return;
+        const k = e.key.toLowerCase();
+        const sw = mb.querySelector(`[data-from="${k === 'b' ? 'b' : k === 'l' ? 'lb' : k === 'o' ? 'bat' : '-'}"]`);
+        if (sw) {
+            e.preventDefault();
+            sw.click();
+            return;
+        }
+        const hit = [...mb.querySelectorAll('.opt-grid [data-v]')].find(x => x.textContent.trim() === e.key);
+        if (hit) {
+            e.preventDefault();
+            hit.click();
+        }
+        return;
+    }
     if (e.key === 'u' || e.key === 'U') {
         e.preventDefault();
         undo();
@@ -4682,6 +4699,13 @@ document.addEventListener('keydown', e => {
     } else if (e.key === 'w' || e.key === 'W') {
         e.preventDefault();
         wicketModal();
+    } else if ('dnblm'.includes(e.key.toLowerCase()) && e.key.length === 1) { // D wide, N no-ball, B bye, L leg bye, M more
+        const act = {d: 'wd', n: 'nb', b: 'b', l: 'lb', m: 'more'}[e.key.toLowerCase()];
+        const btn = $(`#live-main [data-act="${act}"]`);
+        if (btn && !btn.disabled) {
+            e.preventDefault();
+            btn.click();
+        }
     }
 });
 
