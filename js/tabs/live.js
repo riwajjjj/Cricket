@@ -386,6 +386,7 @@ function coreBall(ev) {
             }
             total = bowlerRuns = r;
             ran = ev.ran ?? r;
+            if (ev.dead) legal = false; // a dead ball the batter faced: it isn't one of the six, and the bowler isn't charged
             label = r === 0 ? '•' : String(r) + (ev.ot ? 'ot' : '');
             cls = ev.ot ? '' : r === 0 ? 'd0' : r === 4 ? 'd4' : r === 6 ? 'd6' : '';
             break;
@@ -3979,7 +3980,7 @@ function moreRunsModal() {
     <div class="modal-block"><p class="modal-sub">Runs completed by running</p><div class="seg" id="mr-ran">${[0, 1, 2, 3, 4, 5, 6, 7].map(r => `<button type="button" data-ran="${r}" aria-pressed="${r === ran}">${r}</button>`).join('')}</div></div>
     <div class="modal-block"><label class="check" style="font-size:.9rem;color:var(--fg-2)"><input type="checkbox" id="mr-ot"> Overthrow went to the boundary (+4)</label></div>
     <div class="modal-block"><label class="check" style="font-size:.9rem;color:var(--fg-2)"><input type="checkbox" id="mr-pen"> Plus 5 penalty runs to the batting side: the ball hit a fielder's helmet on the ground, or was fielded illegally</label></div>
-    <div class="modal-block" id="mr-deadwrap" hidden><p class="modal-sub">The delivery</p><div class="seg" id="mr-dead"><button type="button" data-dead="0" aria-pressed="true">Counts as a ball</button><button type="button" data-dead="1" aria-pressed="false">Dead ball: doesn't count, bowled again</button></div></div>
+    <div class="modal-block" id="mr-deadwrap" hidden><p class="modal-sub">The delivery</p><div class="seg" id="mr-dead"><button type="button" data-dead="0" aria-pressed="true">Counts as a ball</button><button type="button" data-dead="1" aria-pressed="false">Dead ball: batter faces it, not one of the six</button></div></div>
     <div class="modal-block"><p class="modal-sub">Credited to</p><div class="seg" id="mr-to"><button type="button" data-to="bat" aria-pressed="true">Batter</button><button type="button" data-to="b" aria-pressed="false">Byes</button><button type="button" data-to="lb" aria-pressed="false">Leg byes</button></div></div>
     <p class="answer" style="display:block;margin-top:16px" id="mr-sum"></p>
     <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Add runs</button></div>`);
@@ -3988,7 +3989,7 @@ function moreRunsModal() {
     const sum = () => {
         const t = total();
         if (pen && dead) {
-            $('#mr-sum').innerHTML = '<strong>5 penalty runs</strong> to the batting side, as extras. The delivery is a dead ball: it doesn\'t count as one of the six, the batter doesn\'t face it, the bowler isn\'t charged, and any runs run are ignored. It shows as 5pen, and the over gets an extra ball.';
+            $('#mr-sum').innerHTML = '<strong>5 penalty runs</strong> to the batting side, as extras. The batter <strong>faces</strong> the ball (a dot), but it doesn\'t count as one of the six: the bowler isn\'t charged a ball and the over gets an extra delivery. Any runs run are ignored.';
             return;
         }
         const p = pen ? ' Plus <strong>5 penalty runs</strong> to extras. The ball counts, and the five don\'t go to the batter or the bowler.' : '';
@@ -4042,8 +4043,7 @@ function moreRunsModal() {
             }
             closeModal();
             if (pen && dead) {
-                awardPenalty(true);
-                toast('5 penalty runs. The delivery doesn\'t count.');
+                applyBall({type: 'run', runs: 0, ran: 0, pen: 5, dead: true});
                 return;
             }
             const ev = {
