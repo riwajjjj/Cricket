@@ -2893,6 +2893,7 @@ export function liveHTML(animateLast) {
           <div class="pad-tools">
             <button type="button" class="btn ghost sm" data-act="undo"${canUndo() ? '' : ' disabled'}>Undo</button>
             <button type="button" class="btn ghost sm" data-act="swap">Swap strike</button>
+            ${!i.needBowler && !i.xball && over.legal < 6 && live.status === 'live' ? `<button type="button" class="btn ghost sm" data-act="dots" title="Score every ball left in the over as a dot (shortcut: O)">${over.legal === 0 ? 'Maiden (6 dots)' : `${6 - over.legal} dots to end over`}</button>` : ''}
             <button type="button" class="btn ghost sm" data-act="tools" aria-expanded="${toolsOpen}" aria-controls="pad-more">${toolsOpen ? 'Fewer ▴' : 'More ▾'}</button>
             <div class="pad-more" id="pad-more"${toolsOpen ? '' : ' hidden'}>
             <button type="button" class="btn ghost sm" data-act="retire">Retire batter</button>
@@ -2910,7 +2911,7 @@ export function liveHTML(animateLast) {
             </div>
           </div>
           <label class="check ww-toggle"><input type="checkbox" id="ww-on"${store.get('wwOn', false) ? ' checked' : ''}> Wagon wheel: ask where each scoring shot went</label>
-          <p class="hint">Keyboard: 0–6 for runs, W wicket, D wide, N no-ball, B bye, L leg bye, M more, U undo. In a runs popup a number key picks that many (B and L switch a no-ball's runs to byes or leg byes). MORE covers 5s, 7s and overthrows.</p>
+          <p class="hint">Keyboard: 0–6 for runs, W wicket, D wide, N no-ball, B bye, L leg bye, M more, O dots to the end of the over, U undo. In a runs popup a number key picks that many (B and L switch a no-ball's runs to byes or leg byes). MORE covers 5s, 7s and overthrows.</p>
         </div>
       </div>
     </div>
@@ -4213,6 +4214,17 @@ function changeOverBowlerModal(k, n) {
     });
 }
 
+// Score every ball left in the over as a dot: a maiden, or the rest of an over, in one tap.
+function dotsToEnd() {
+    if (!live || live.status !== 'live' || ballTarget) return;
+    let n = 0;
+    while (live.status === 'live' && !cur().needBowler && !cur().xball && cur().overs[cur().overs.length - 1].legal < 6 && n < 6) {
+        applyBall({type: 'run', runs: 0});
+        n++;
+    }
+    if (n) toast(n === 6 ? 'Maiden: 6 dot balls added' : `${n} dot ball${n > 1 ? 's' : ''} added`);
+}
+
 let lastSessionPress = 0;
 
 // The new ball was taken some overs ago but never pressed: put it in at the start of the over it was taken.
@@ -4572,6 +4584,9 @@ export async function liveAction(action, el) {
         case 'addnewball':
             addNewBallModal();
             break;
+        case 'dots':
+            dotsToEnd();
+            break;
         case 'newball': {
             const err = act({t: 'newball'}, coreNewBall);
             toast(err ? `Can't do that: ${err}.` : 'New ball taken');
@@ -4800,7 +4815,11 @@ document.addEventListener('keydown', e => {
     } else if (e.key === 'w' || e.key === 'W') {
         e.preventDefault();
         wicketModal();
-    } else if ('dnblm'.includes(e.key.toLowerCase()) && e.key.length === 1) { // D wide, N no-ball, B bye, L leg bye, M more
+    } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        dotsToEnd();
+    } // finish the over with dot balls
+    else if ('dnblm'.includes(e.key.toLowerCase()) && e.key.length === 1) { // D wide, N no-ball, B bye, L leg bye, M more
         const act = {d: 'wd', n: 'nb', b: 'b', l: 'lb', m: 'more'}[e.key.toLowerCase()];
         const btn = $(`#live-main [data-act="${act}"]`);
         if (btn && !btn.disabled) {
