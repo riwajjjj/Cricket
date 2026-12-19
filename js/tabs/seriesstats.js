@@ -122,7 +122,8 @@ export function gather(games, {winner, pomOf} = {}) {
     const better = (a, b) => !b || a.w > b.w || (a.w === b.w && a.r < b.r);
     games.forEach(({f, d, label}, gi) => {
         const lim = d.matchType !== 'test';
-        const win = winner ? winner(d) : null;
+        const res0 = String(d.result || '');
+        const win = (winner ? winner(d) : null) || (d.teams || []).find(n => res0.toLowerCase().includes(`${String(n).toLowerCase()} won the super over`)) || null;
         const pom = pomOf ? pomOf(f, d) : null;
         const res = String(d.result || '');
         d.teams.forEach(n => {
@@ -463,15 +464,17 @@ const viewOf = id => {
     return v;
 };
 
-export function heavenHTML(S, {id, unit = 'Test', units = 'Tests', test = true}) {
+export function heavenHTML(S, {id, unit = 'Test', units = 'Tests', test = true, whole = false}) {
     injectCSS();
     const v = viewOf(id);
-    current = {S, id, unit, units, test};
+    current = {S, id, unit, units, test, whole};
     const teams = S.teams.map(t => t.team);
     if (v.team && !teams.includes(v.team)) v.team = '';
     const tabs = `<div class="ss-tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${v.tab === k}" data-ss-tab="${k}">${l}</button>`).join('')}</div>`;
-    const teamPick = ['bat', 'bowl', 'field', 'mu', 'part'].includes(v.tab) && teams.length > 1
-        ? `<div class="seg" style="margin:0 0 12px">${['', ...teams].map(t => `<button type="button" data-ss-team="${esc(t)}" aria-pressed="${v.team === t}">${esc(t || 'Both teams')}</button>`).join('')}</div>` : '';
+    const showPick = ['bat', 'bowl', 'field', 'mu', 'part'].includes(v.tab) && teams.length > 1;
+    const teamPick = !showPick ? '' : teams.length === 2
+        ? `<div class="seg" style="margin:0 0 12px">${['', ...teams].map(t => `<button type="button" data-ss-team="${esc(t)}" aria-pressed="${v.team === t}">${esc(t || 'Both teams')}</button>`).join('')}</div>`
+        : `<div class="field" style="margin:0 0 12px;max-width:260px"><div class="lab"><label for="ss-team">Team</label></div><select id="ss-team">${['', ...teams.slice().sort()].map(t => `<option value="${esc(t)}"${v.team === t ? ' selected' : ''}>${esc(t || `All ${teams.length} teams`)}</option>`).join('')}</select></div>`;
     const body = {
         over: overview,
         bat: batting,
@@ -501,16 +504,22 @@ function overview(S, v, c) {
     ${top ? kpi('Highest score', `${top.r}${top.out ? '' : '*'}`, `${esc(top.name)} · ${esc(top.g)}`) : ''}${bb ? kpi('Best bowling', `${bb.w}/${bb.r}`, `${esc(bb.name)} · ${esc(bb.g)}`) : ''}
     ${bp ? kpi('Best partnership', bp.runs, `${esc(bp.names.map(x => x.name).join(' & ') || bp.team)} · ${ORD[bp.w - 1] || ''} wkt`) : ''}
     ${kpi('Extras', S.totals.reduce((s, x) => s + x.ex, 0))}</div>`;
-    const cmp = S.teams.length ? `<div class="card ss-board"><h3 class="ss-h">Head to head</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th></th>${S.teams.map(t => `<th class="num">${esc(t.team)}</th>`).join('')}</tr></thead><tbody>
-    ${[['Won', t => t.won], ['Lost', t => t.lost], ...(c.test ? [['Drawn', t => t.drawn]] : []), ['Runs scored', t => t.runs.toLocaleString()], ['Wickets lost', t => t.wkts], ['Runs per wicket', t => n2(t.wkts ? t.runs / t.wkts : null)],
-        ['Run rate', t => n2(t.balls ? t.runs / (t.balls / 6) : null)], ['Hundreds', t => t.n100], ['Fifties', t => t.n50], ['Fours', t => t.f4], ['Sixes', t => t.f6], ['5-wicket hauls taken', t => t.w5],
-        ['Highest total', t => (t.hi ? `${t.hi.runs}${t.hi.allout ? '' : `/${t.hi.wkts}`}` : '—')], ['Lowest all-out', t => (t.lo ? t.lo.runs : '—')], ['Extras received', t => t.exFor], ['Ducks', t => t.ducks]]
-        .map(([l, f]) => `<tr><td>${l}</td>${S.teams.map(t => `<td class="num">${f(t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>` : '';
+    const MEAS = [['P', 'Played', t => t.games], ['W', 'Won', t => t.won], ['L', 'Lost', t => t.lost], ...(c.test ? [['D', 'Drawn', t => t.drawn]] : [['NR', 'No result', t => t.drawn]]), ...(S.teams.some(t => t.tied) ? [['T', 'Tied', t => t.tied]] : []),
+        ['Runs', 'Runs scored', t => t.runs.toLocaleString()], ['Wkts', 'Wickets lost', t => t.wkts], ['R/W', 'Runs per wicket', t => n2(t.wkts ? t.runs / t.wkts : null)], ['RR', 'Run rate', t => n2(t.balls ? t.runs / (t.balls / 6) : null)],
+        ['100', 'Hundreds', t => t.n100], ['50', 'Fifties', t => t.n50], ['4s', 'Fours', t => t.f4], ['6s', 'Sixes', t => t.f6], ['5w', '5-wicket hauls taken', t => t.w5],
+        ['High', 'Highest total', t => (t.hi ? `${t.hi.runs}${t.hi.allout ? '' : `/${t.hi.wkts}`}` : '—')], ['Low', 'Lowest all-out', t => (t.lo ? t.lo.runs : '—')], ['Ex', 'Extras received', t => t.exFor], ['0', 'Ducks', t => t.ducks]];
+    const many = S.teams.length > 2;
+    const cmp = !S.teams.length ? '' : many
+        ? `<div class="card"><h3 class="ss-h">Team records</h3><div class="tbl-wrap ss-tbl"><table class="tbl"><thead><tr><th>Team</th>${MEAS.map(([a, l]) => `<th class="num" title="${esc(l)}">${esc(a)}</th>`).join('')}</tr></thead><tbody>
+      ${S.teams.slice().sort((a, b) => b.won - a.won || b.runs / Math.max(1, b.wkts) - a.runs / Math.max(1, a.wkts)).map(t => `<tr><td><b>${esc(t.team)}</b></td>${MEAS.map(([, , f]) => `<td class="num">${f(t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="hint" style="margin:8px 0 0;font-size:.76rem">${MEAS.map(([a, l]) => `${esc(a)} ${esc(l.toLowerCase())}`).join(' · ')}</p></div>`
+        : `<div class="card ss-board"><h3 class="ss-h">Head to head</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th></th>${S.teams.map(t => `<th class="num">${esc(t.team)}</th>`).join('')}</tr></thead><tbody>
+      ${MEAS.slice(1).map(([, l, f]) => `<tr><td>${esc(l)}</td>${S.teams.map(t => `<td class="num">${f(t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
     const pos = L.filter(x => x.pom || x.imp).sort((a, b) => b.pom - a.pom || b.imp - a.imp);
     const hw = Object.entries(S.how).sort((a, b) => b[1] - a[1]).map(([h, n]) => [howLabel(h), n, `${n1(pct(n, wk))}%`]);
-    return `${tiles}<div class="grid-2" style="align-items:start">
-    ${board('Player of the series', pos, x => plural(x.pom, 'award'), x => `${x.runs} runs · ${plural(x.bw, 'wkt')}`, 'Most Player of the Match awards, then biggest overall impact.')}
-    ${cmp}
+    return `${tiles}${many ? cmp : ''}<div class="grid-2" style="align-items:start">
+    ${board(c.whole ? 'Player of the cycle' : 'Player of the series', pos, x => plural(x.pom, 'award'), x => `${x.runs} runs · ${plural(x.bw, 'wkt')}`, 'Most Player of the Match awards, then biggest overall impact.')}
+    ${many ? '' : cmp}
     ${board('Most runs', L.filter(x => x.inns).sort((a, b) => b.runs - a.runs), x => x.runs, x => `avg ${n2(bAvg(x))} · SR ${n1(bSR(x))}`)}
     ${board('Most wickets', L.filter(x => x.bw).sort((a, b) => b.bw - a.bw || wAvg(a) - wAvg(b)), x => x.bw, x => `avg ${n2(wAvg(x))} · BBI ${fig(x.bbi)}`)}
     ${bars('How the wickets fell', hw)}
@@ -840,17 +849,17 @@ function teamsTab(S, v, c) {
     ${board('Highest totals', S.totals.slice().sort((a, b) => b.runs - a.runs).map(x => ({
         ...x,
         label: x.team
-    })), x => `${x.runs}${x.allout ? '' : `/${x.wkts}${x.dec ? 'd' : ''}`}`, x => `${ovs(x.balls)} ov · ${esc(x.g)}`)}
+    })), x => `${x.runs}${x.allout ? '' : `/${x.wkts}${x.dec ? 'd' : ''}`}`, x => `v ${esc(x.opp)} · ${ovs(x.balls)} ov · ${esc(x.g)}`)}
     ${board('Lowest all-out totals', S.totals.filter(x => x.allout).sort((a, b) => a.runs - b.runs).map(x => ({
         ...x,
         label: x.team
-    })), x => x.runs, x => `${ovs(x.balls)} ov · ${esc(x.g)}`)}
+    })), x => x.runs, x => `v ${esc(x.opp)} · ${ovs(x.balls)} ov · ${esc(x.g)}`)}
     <div class="card ss-board"><h3 class="ss-h">Average score by innings</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Team</th>${Array.from({length: inn}, (_, k) => `<th class="num">${ORD[k]}</th>`).join('')}</tr></thead><tbody>
       ${S.teams.map(t => `<tr><td>${esc(t.team)}</td>${Array.from({length: inn}, (_, k) => {
         const b = t.byInn[k];
         return `<td class="num">${b ? `${n1(b.runs / b.inns)}<div class="dim" style="font-size:.74rem">${plural(b.inns, 'inn', 'inns')}</div>` : '—'}</td>`;
     }).join('')}</tr>`).join('')}
-      <tr class="total"><td>Both</td>${Array.from({length: inn}, (_, k) => {
+      <tr class="total"><td>${S.teams.length > 2 ? 'All' : 'Both'}</td>${Array.from({length: inn}, (_, k) => {
         const r = S.totals.filter(x => x.n === k);
         return `<td class="num">${r.length ? n1(r.reduce((s, x) => s + x.runs, 0) / r.length) : '—'}</td>`;
     }).join('')}</tr></tbody></table></div><p class="hint" style="margin:8px 0 0;font-size:.76rem">Innings of the match: 1st, 2nd and so on.</p></div>
@@ -914,6 +923,11 @@ function playerModal(k) {
 }
 
 /* ---------- Events ---------- */
+document.addEventListener('change', e => {
+    if (e.target.id !== 'ss-team' || !current) return;
+    viewOf(current.id).team = e.target.value;
+    rerender();
+});
 document.addEventListener('click', e => {
     const t = e.target.closest?.('[data-ss-tab],[data-ss-sort],[data-ss-team],[data-ss-all],[data-ss-pl]');
     if (!t || !current) return;

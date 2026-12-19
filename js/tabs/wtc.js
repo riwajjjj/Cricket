@@ -738,7 +738,8 @@ export function statsHTML(t, byId) {
         id: `${t.id}|${sid}`,
         unit,
         units,
-        test: !leg || leg.fmt === 'Test'
+        test: !leg || leg.fmt === 'Test',
+        whole: !sid && !tour
     })}</div></div>`;
 }
 
