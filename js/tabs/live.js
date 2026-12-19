@@ -275,6 +275,8 @@ function runEntry(e) {
             return coreRetire(e.who, e.name);
         case 'absent':
             return coreAbsent(e.name);
+        case 'present':
+            return corePresent(e.name);
         case 'pen':
             return corePenalty(e.bat);
         case 'rename':
@@ -778,6 +780,9 @@ function commentAction(e, before) {
         case 'absent':
             say('event', `${e.name} is absent hurt and won't bat this innings`);
             break;
+        case 'present':
+            say('event', `${e.name} is fit to bat again`);
+            break;
         case 'retire': {
             const r = i.batters.find(b => b.retired && before.crease.includes(b.name));
             if (r) say('event', `${r.name} retires hurt, ${r.runs} (${r.balls})`);
@@ -1179,6 +1184,22 @@ function coreAbsent(name) {
     return null;
 }
 
+// An absent-hurt player recovers during the same innings and can bat after all.
+function corePresent(name) {
+    const i = cur();
+    if (live.status !== 'live') return 'the innings had already finished';
+    const nm = String(name || '').trim();
+    const b = i.batters.find(x => x.absent && sameName(x.name, nm));
+    if (b) {
+        b.absent = false;
+        return null;
+    }
+    const k = (i.absent || []).findIndex(a => sameName(a, nm));
+    if (k === -1) return `${nm} isn't marked absent`;
+    i.absent.splice(k, 1);
+    return null;
+}
+
 function absentModal() {
     const i = cur();
     const back = i.batters.filter(b => b.retired && !b.absent && b !== i.batters[i.striker] && b !== i.batters[i.non]);
@@ -1188,22 +1209,36 @@ function absentModal() {
         v: b.name,
         l: `${b.name} (retired hurt, won't come back)`
     }))];
-    if (sq && !opts.length) {
+    const gone = [...(i.absent || []), ...i.batters.filter(b => b.absent).map(b => b.name)];
+    if (sq && !opts.length && !gone.length) {
         toast('Everyone in the side has already batted.');
         return;
     }
     const body = openModal('Absent hurt', `
+    ${gone.length ? `<div class="modal-block"><p class="modal-sub">Marked absent this innings</p>${gone.map(n => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0"><span>${esc(n)}</span><button type="button" class="btn ghost sm" data-back="${esc(n)}">Can bat after all</button></div>`).join('')}</div>` : ''}
     <p class="hint" style="margin:-6px 0 12px">For a ${esc(live.teams[i.bat])} player who is injured and won't bat this innings. When the last batter who can bat is out, the innings ends all out, one wicket short.</p>
-    <div class="fields">${sq ? selectField('ab-nm', 'Player', opts, opts[0].v) : `<div class="field"><div class="lab"><label for="ab-nm">Player</label></div><input id="ab-nm" type="text" maxlength="30" autocomplete="off" list="ab-nm-list"><datalist id="ab-nm-list">${back.map(b => `<option value="${esc(b.name)}">`).join('')}</datalist></div>`}</div>
+    <div class="fields">${sq && !opts.length ? '' : sq ? selectField('ab-nm', 'Player', opts, opts[0].v) : `<div class="field"><div class="lab"><label for="ab-nm">Player</label></div><input id="ab-nm" type="text" maxlength="30" autocomplete="off" list="ab-nm-list"><datalist id="ab-nm-list">${back.map(b => `<option value="${esc(b.name)}">`).join('')}</datalist></div>`}</div>
     <p class="err-text" id="ab-err"></p>
     <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Mark absent hurt</button></div>`);
     body.addEventListener('click', e => {
+        const bk = e.target.closest('[data-back]');
+        if (bk) {
+            const n = bk.dataset.back, err = act({t: 'present', name: n}, () => corePresent(n));
+            if (err) {
+                $('#ab-err', body).textContent = `Can't do that: ${err}.`;
+                return;
+            }
+            closeModal();
+            toast(`${n} can bat again`);
+            return;
+        }
         const x = e.target.closest('[data-x]');
         if (!x) return;
         if (x.dataset.x === 'cancel') {
             closeModal();
             return;
         }
+        if (sq && !opts.length) return;
         const nm = $('#ab-nm', body).value.trim();
         const err = act({t: 'absent', name: nm}, () => coreAbsent(nm));
         if (err) {
