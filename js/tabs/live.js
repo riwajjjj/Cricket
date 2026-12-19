@@ -612,7 +612,8 @@ function coreBall(ev) {
         over.wkts++;
         i.fow.push({score: i.runs, wkt: i.wkts, name: ob.name, over: fmtOvers(i.balls)});
         i.part = {runs: 0, balls: 0};
-        if (canBringIn(i)) {
+        if (ev.decl && isTest()) { /* declared straight after the wicket: nobody comes in */
+        } else if (canBringIn(i)) {
             if (ev.impact) {
                 const e2 = coreImpact(i.bat, ev.impact.out, ev.impact.in);
                 if (!e2) ev = {...ev, newBatter: live.subs[i.bat].in};
@@ -642,7 +643,20 @@ function coreBall(ev) {
         i.non = t;
     }
     if (cm) {
-        commentBall({i, ev, bw, st, cm, total, r, batRuns, stand, strikerBefore, nonBefore, noneLeft});
+        commentBall({
+            i,
+            ev,
+            bw,
+            st,
+            cm,
+            total,
+            r,
+            batRuns,
+            stand,
+            strikerBefore,
+            nonBefore,
+            noneLeft: noneLeft || !!(ev.decl && isTest())
+        });
         if (pen) say('event', `5 penalty runs to ${live.teams[i.bat]} off that ball`);
         if (overDone) commentOver(i, over, bw);
     }
@@ -652,7 +666,10 @@ function coreBall(ev) {
     const cap = maxBallsOf(i);
     const oversDone = cap != null && i.balls >= cap;
     const chased = i.target != null && i.runs >= i.target;
-    if (noneLeft || oversDone || chased) endInnings(chased ? 'target' : noneLeft ? 'all out' : 'overs');
+    if (ev.type === 'wkt' && ev.decl && isTest() && !noneLeft && !chased) {
+        endInnings('declared');
+        say('event', `${live.teams[i.bat]} declared at ${i.runs}/${i.wkts}`);
+    } else if (noneLeft || oversDone || chased) endInnings(chased ? 'target' : noneLeft ? 'all out' : 'overs');
     else if (overDone) {
         i.lastBowler = i.bowler;
         i.needBowler = true;
@@ -4083,8 +4100,9 @@ export function wicketModal() {
     <div class="fields one">
       <div class="field" id="wk-f-wrap">${fielderField(i)}</div>
       <div class="field" id="wk-f2-wrap" hidden>${fielderField(i, 'wk-fielder2', 'Second fielder (optional)')}</div>
-      ${last ? '' : batterNameField(i, 'wk-new', 'New batter')}
+      ${last ? '' : `<div id="wk-new-wrap">${batterNameField(i, 'wk-new', 'New batter')}</div>`}
     </div>
+    ${!last && isTest() ? '<div class="modal-block"><label class="check" style="font-size:.9rem;color:var(--fg-2)"><input type="checkbox" id="wk-decl"> Declare after this wicket (no new batter comes in)</label></div>' : ''}
     ${canImp ? `<div id="wk-imp" class="fields one" hidden>${selectField('wk-imp-out', 'Impact player replaces', [{
         v: '',
         l: ''
@@ -4143,6 +4161,13 @@ export function wicketModal() {
             }
         });
     }
+    $('#wk-decl', body)?.addEventListener('change', e => {
+        const w = $('#wk-new-wrap', body);
+        if (w) w.hidden = e.target.checked;
+        if (e.target.checked && $('#wk-imp', body)) {
+            $('#wk-imp', body).hidden = $('#wk-imp-h', body).hidden = true;
+        }
+    });
     sync();
     $('#wk-fielder')?.addEventListener('change', e => {
         e.target.dataset.auto = '0';
@@ -4191,6 +4216,7 @@ export function wicketModal() {
                 const f2 = ($('#wk-fielder2')?.value || '').replace(/[()/]/g, ' ').trim().replace(/\s+/g, ' ');
                 if (f2 && f2 !== 'sub' && !sameName(f2, fielder)) fielder = fielder ? `${fielder}/${f2}` : f2;
             }
+            const decl = !!$('#wk-decl', body)?.checked;
             const ev = {
                 type: 'wkt',
                 ball,
@@ -4198,10 +4224,11 @@ export function wicketModal() {
                 outWho: how === 'run out' ? who : 'striker',
                 runs: takesRuns ? runs : 0,
                 fielder,
-                newBatter: $('#wk-new')?.value || ''
+                newBatter: decl ? '' : $('#wk-new')?.value || ''
             };
+            if (decl) ev.decl = true;
             if (($('#wk-fielder')?.value || '') === 'sub' && $('#wk-subk', body)?.checked) ev.subWk = true; // a substitute keeping wicket
-            if (impOn()) {
+            if (!decl && impOn()) {
                 const nm = impactInVal(body, 'wk-ip'), out = $('#wk-imp-out', body)?.value;
                 const skip = how === 'run out' && who === 'non' ? i.non : i.striker;
                 const c = impactProblem(i.bat, out, nm, skip);
