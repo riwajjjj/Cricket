@@ -171,14 +171,14 @@ const ovBowlerCell = (m, i, o) => m === live && canEdit()
     ? `<button type="button" data-act="chbowler" data-inn="${m.inns.indexOf(i)}" data-ov="${i.overs.indexOf(o)}" title="Change this over's bowler" style="all:unset;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">${esc(overBowlers(i, o))}</button>`
     : esc(overBowlers(i, o));
 const selectField = (id, label, opts, sel) => `<div class="field"><div class="lab"><label for="${id}">${esc(label)}</label></div><select id="${id}">${opts.map(o => `<option value="${esc(o.v)}"${o.v === sel ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`;
-export const freshLeft = i => ppsOf(live, i) - i.batters.length;
-export const canBringIn = i => freshLeft(i) > 0 || i.batters.some(b => b.retired);
+export const freshLeft = i => ppsOf(live, i) - i.batters.length - (i.absent?.length || 0); // absent hurt players won't bat
+export const canBringIn = i => freshLeft(i) > 0 || i.batters.some(b => b.retired && !b.absent);
 
 function bringIn(i, name) {
     const nm = (name || '').trim();
-    const back = i.batters.findIndex(b => b.retired && nm && b.name.toLowerCase() === nm.toLowerCase());
+    const back = i.batters.findIndex(b => b.retired && !b.absent && nm && b.name.toLowerCase() === nm.toLowerCase());
     if (back !== -1 || freshLeft(i) <= 0) {
-        const k = back !== -1 ? back : i.batters.findIndex(b => b.retired);
+        const k = back !== -1 ? back : i.batters.findIndex(b => b.retired && !b.absent);
         i.batters[k].retired = false;
         i.batters[k].how = 'not out';
         return k;
@@ -273,6 +273,8 @@ function runEntry(e) {
             return coreSwap();
         case 'retire':
             return coreRetire(e.who, e.name);
+        case 'absent':
+            return coreAbsent(e.name);
         case 'pen':
             return corePenalty(e.bat);
         case 'rename':
@@ -773,6 +775,9 @@ function commentAction(e, before) {
             say('event', `${team} begin the ${ORD[live.inns.length - 1]} innings${i.target != null ? `, needing ${i.target} to win${i.dls && i.maxBalls != null ? ` off ${fmtOvers(i.maxBalls)} overs (DLS)` : ''}` : ''}. ${i.batters[0].name} and ${i.batters[1].name} open; ${i.bowlers[0].name} to bowl.`);
             break;
         }
+        case 'absent':
+            say('event', `${e.name} is absent hurt and won't bat this innings`);
+            break;
         case 'retire': {
             const r = i.batters.find(b => b.retired && before.crease.includes(b.name));
             if (r) say('event', `${r.name} retires hurt, ${r.runs} (${r.balls})`);
@@ -1153,6 +1158,61 @@ function coreRetire(who, name) {
     i.part = {runs: 0, balls: 0};
     newPart(i);
     return null;
+}
+
+// A batting-side player who is hurt and won't bat this innings ("absent hurt"). A retired-hurt batter
+// can be marked too, when he won't come back. Once nobody else can come in, the next wicket ends the innings all out.
+function coreAbsent(name) {
+    const i = cur();
+    if (live.status !== 'live') return 'the innings had already finished';
+    const nm = String(name || '').trim();
+    if (!nm) return 'choose who is absent';
+    const b = i.batters.find(x => sameName(x.name, nm));
+    if (b) {
+        if (!b.retired || b.absent) return `${b.name} has already batted`;
+        b.absent = true;
+        return null;
+    }
+    if ((i.absent || []).some(a => sameName(a, nm))) return `${nm} is already marked absent`;
+    if (freshLeft(i) <= 0) return 'everyone else has already batted';
+    (i.absent = i.absent || []).push(nm);
+    return null;
+}
+
+function absentModal() {
+    const i = cur();
+    const back = i.batters.filter(b => b.retired && !b.absent && b !== i.batters[i.striker] && b !== i.batters[i.non]);
+    const sq = playersOf(live, i.bat);
+    const yet = sq ? sq.filter(n => !i.batters.some(b => sameName(b.name, n)) && !(i.absent || []).some(a => sameName(a, n))) : [];
+    const opts = [...yet.map(n => ({v: n, l: n})), ...back.map(b => ({
+        v: b.name,
+        l: `${b.name} (retired hurt, won't come back)`
+    }))];
+    if (sq && !opts.length) {
+        toast('Everyone in the side has already batted.');
+        return;
+    }
+    const body = openModal('Absent hurt', `
+    <p class="hint" style="margin:-6px 0 12px">For a ${esc(live.teams[i.bat])} player who is injured and won't bat this innings. When the last batter who can bat is out, the innings ends all out, one wicket short.</p>
+    <div class="fields">${sq ? selectField('ab-nm', 'Player', opts, opts[0].v) : `<div class="field"><div class="lab"><label for="ab-nm">Player</label></div><input id="ab-nm" type="text" maxlength="30" autocomplete="off" list="ab-nm-list"><datalist id="ab-nm-list">${back.map(b => `<option value="${esc(b.name)}">`).join('')}</datalist></div>`}</div>
+    <p class="err-text" id="ab-err"></p>
+    <div class="modal-actions"><button type="button" class="btn ghost" data-x="cancel">Cancel</button><button type="button" class="btn" data-x="ok">Mark absent hurt</button></div>`);
+    body.addEventListener('click', e => {
+        const x = e.target.closest('[data-x]');
+        if (!x) return;
+        if (x.dataset.x === 'cancel') {
+            closeModal();
+            return;
+        }
+        const nm = $('#ab-nm', body).value.trim();
+        const err = act({t: 'absent', name: nm}, () => coreAbsent(nm));
+        if (err) {
+            $('#ab-err', body).textContent = `Can't do that: ${err}.`;
+            return;
+        }
+        closeModal();
+        toast(`${nm}: absent hurt`);
+    });
 }
 
 export function retireBatter(who, name) {
@@ -3043,6 +3103,7 @@ export function liveHTML(animateLast) {
             <button type="button" class="btn ghost sm" data-act="tools" aria-expanded="${toolsOpen}" aria-controls="pad-more">${toolsOpen ? 'Fewer ▴' : 'More ▾'}</button>
             <div class="pad-more" id="pad-more"${toolsOpen ? '' : ' hidden'}>
             <button type="button" class="btn ghost sm" data-act="retire">Retire batter</button>
+            <button type="button" class="btn ghost sm" data-act="absent">Absent hurt</button>
             <button type="button" class="btn ghost sm" data-act="penalty">Penalty runs</button>
             ${impactAvail() ? '<button type="button" class="btn ghost sm" data-act="impact">Impact player</button>' : ''}
             ${live.overs && !isTest() && !i.so ? '<button type="button" class="btn ghost sm" data-act="rain">Rain / stoppage</button>' : ''}
@@ -3452,7 +3513,7 @@ export function scorecardHTML(m, idx) {
     return `<div class="card scorecard">
     <div class="sc-head"><h3>${esc(team)} · ${esc(innName(m, idx))}</h3>${m === live && canEdit() ? `<button type="button" class="btn ghost sm" data-act="figs" data-k="${idx}">Edit figures</button>` : ''}<span class="sc-total">${i.runs}/${i.wkts} <span class="dim" style="font-size:.8em">(${fmtOvers(i.balls)} ov, RR ${rr})</span></span></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Batter</th><th>Dismissal</th><th class="num">R</th><th class="num">B</th><th class="num">4s</th><th class="num">6s</th><th class="num">SR</th></tr></thead><tbody>${bats}</tbody></table></div>
-    <p class="sc-meta">Extras ${exT} (b ${ex.b}, lb ${ex.lb}, w ${ex.wd}, nb ${ex.nb}${ex.pen ? `, pen ${ex.pen}` : ''})${i.target != null ? ` · Target ${i.target}${i.dls ? ' (DLS)' : ''}` : ''}${i.maxBalls != null && m.overs && i.maxBalls !== m.overs * 6 ? ` · Reduced to ${fmtOvers(i.maxBalls)} overs` : ''}${i.ended ? ` · ${esc(endedText(i.ended, m))}` : ''}</p>
+    ${i.absent?.length ? `<p class="sc-meta">Absent hurt: ${esc(i.absent.join(', '))}</p>` : ''}<p class="sc-meta">Extras ${exT} (b ${ex.b}, lb ${ex.lb}, w ${ex.wd}, nb ${ex.nb}${ex.pen ? `, pen ${ex.pen}` : ''})${i.target != null ? ` · Target ${i.target}${i.dls ? ' (DLS)' : ''}` : ''}${i.maxBalls != null && m.overs && i.maxBalls !== m.overs * 6 ? ` · Reduced to ${fmtOvers(i.maxBalls)} overs` : ''}${i.ended ? ` · ${esc(endedText(i.ended, m))}` : ''}</p>
     ${m.subs?.[i.bat] || m.subs?.[1 - i.bat] ? `<p class="sc-meta">${[i.bat, 1 - i.bat].filter(t => m.subs?.[t]).map(t => `Impact player (${esc(m.teams[t])}): ${esc(m.subs[t].in)} for ${esc(m.subs[t].out)}`).join(' · ')}</p>` : ''}
     ${i.fow.length ? `<p class="sc-meta">Fall of wickets: ${i.fow.map(w => `${w.score}-${w.wkt} (${esc(w.name)}, ${w.over} ov)`).join(', ')}</p>` : ''}
     ${partsHTML(m, i)}
@@ -3926,11 +3987,11 @@ export function pickRuns(title, note, options, onPick) {
 }
 
 function batterNameField(i, id, label) {
-    const back = i.batters.filter(b => b.retired);
+    const back = i.batters.filter(b => b.retired && !b.absent);
     const sq = playersOf(live, i.bat);
     if (sq) {
         const ban = i.so ? soBan(i.bat, i.so).out : null;
-        const yet = sq.filter(n => !i.batters.some(b => sameName(b.name, n)) && !ban?.has(n.toLowerCase()));
+        const yet = sq.filter(n => !i.batters.some(b => sameName(b.name, n)) && !(i.absent || []).some(a => sameName(a, n)) && !ban?.has(n.toLowerCase()));
         const opts = [...yet.map(n => ({v: n, l: n + roleTag(live, i.bat, n)})), ...back.map(b => ({
             v: b.name,
             l: `${b.name} (retired, returning)`
@@ -3964,7 +4025,7 @@ const typeLabel = t => t === 'lbw' ? 'LBW' : t[0].toUpperCase() + t.slice(1);
 export function wicketModal() {
     const i = cur();
     const fh = i.freeHit;
-    const last = !(freshLeft(i) > 0 || i.batters.some(b => b.retired));
+    const last = !canBringIn(i);
     const st = i.batters[i.striker], ns = i.batters[i.non];
     // An impact player can come on as the new batter, so the swap is made as the wicket is recorded.
     const canImp = !last && live.impact && !live.subs?.[i.bat] && !!sqOf(live, i.bat);
@@ -4700,6 +4761,9 @@ export async function liveAction(action, el) {
         case 'retire':
             retireModal();
             break;
+        case 'absent':
+            absentModal();
+            break;
         case 'penalty':
             penaltyModal();
             break;
@@ -5014,6 +5078,7 @@ export function scorecardCSV(m) {
         rows.push([`${m.teams[i.bat]} ${innName(m, k)}`, `${i.runs}/${i.wkts}`, `${fmtOvers(i.balls)} overs`]);
         rows.push(['Batter', 'Dismissal', 'Runs', 'Balls', '4s', '6s', 'SR']);
         i.batters.forEach(b => rows.push([b.name + roleTag(m, i.bat, b.name, k), howShown(m, i, k, b), b.runs, b.balls, b.f4, b.f6, b.balls ? fx(b.runs / b.balls * 100) : '']));
+        (i.absent || []).forEach(n => rows.push([n, 'absent hurt']));
         rows.push(['Extras', `b ${i.extras.b}, lb ${i.extras.lb}, w ${i.extras.wd}, nb ${i.extras.nb}${i.extras.pen ? `, pen ${i.extras.pen}` : ''}`]);
         rows.push(['Bowler', 'Overs', 'Maidens', 'Runs', 'Wickets', 'Econ', 'Dots']);
         i.bowlers.filter(b => b.balls || b.runs).forEach(b => rows.push([b.name + roleTag(m, 1 - i.bat, b.name, k), fmtOvers(b.balls), b.maidens, b.runs, b.wkts, b.balls ? fx(econOf(b)) : '', b.dots]));
