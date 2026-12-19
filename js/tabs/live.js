@@ -3814,7 +3814,7 @@ function sectorOf(shot, left) {
     return Math.floor(ang / 45) % 8;
 }
 
-function fieldSVG(shots, {left = false, picker = false} = {}) {
+export function fieldSVG(shots, {left = false, picker = false} = {}) {
     const C = 150, R = 136;
     const col = r => r >= 6 ? 'var(--accent)' : r >= 4 ? 'var(--sky)' : 'var(--turf)';
     const lines = shots.map(s => `<line x1="${C}" y1="${C}" x2="${(C + s.x * R).toFixed(1)}" y2="${(C + s.y * R).toFixed(1)}" stroke="${col(s.r)}" stroke-width="${s.r >= 4 ? 2.4 : 1.6}" stroke-linecap="round" opacity=".9"/>`).join('');
